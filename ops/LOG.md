@@ -1,5 +1,10 @@
 # Maintenance log
 
+## 2026-11-28: quiet day, nothing shipped
+- Health OK (live = last code commit `ad20244`), smoke green, no issues or PRs, no errors, no
+  payments. Real usage: 0 matches, 4 anonymous page views. Still waiting on the owner about reach
+  and about switching to a weekly cadence.
+
 ## 2026-11-27: quiet day, nothing shipped
 - Health OK. Live is `sha-ad20244`; HEAD is a log-only [skip ci] commit, so no redeploy is needed.
   Smoke tests green, no issues or PRs, no errors, no payments.
