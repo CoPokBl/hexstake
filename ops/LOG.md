@@ -8,6 +8,9 @@
   (`claimGuestHistory`, tested), so daily-board wins follow them. A guest who wins the daily sees
   "Sign in with Serble to put your name on today's board". W-L records are unaffected (guest
   matches never counted).
+- **Deploy blocked (infra):** Komodo answered 401 with "Failed to query db: Server selection
+  timeout … mongo:27017", meaning Komodo can't reach its own database. Production stays on
+  `sha-ad20244`. Notified the owner via ntfy and scheduled a retry in 3 hours.
 
 ## 2026-11-28: quiet day, nothing shipped
 - Health OK (live = last code commit `ad20244`), smoke green, no issues or PRs, no errors, no
