@@ -11,6 +11,7 @@
 - **Deploy blocked (infra):** Komodo answered 401 with "Failed to query db: Server selection
   timeout … mongo:27017", meaning Komodo can't reach its own database. Production stays on
   `sha-ad20244`. Notified the owner via ntfy and scheduled a retry in 3 hours.
+- 22:49 retry: Komodo had recovered; deploy succeeded and `sha-978e238` (with the guest-claim change) is live.
 
 ## 2026-11-28: quiet day, nothing shipped
 - Health OK (live = last code commit `ad20244`), smoke green, no issues or PRs, no errors, no
