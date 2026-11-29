@@ -1,5 +1,14 @@
 # Maintenance log
 
+## 2026-11-29: guests keep their results when they sign in
+- Health OK, smoke green, no issues or PRs, no errors, no payments.
+- Activity is back: 5 daily-challenge plays by 2 players (CoPokBl 4 tries, best 12 turns). A guest
+  topped the board with an 11-turn win, but showed as "Guest2993".
+- On Serble sign-in, a guest's matches and events now move to their account
+  (`claimGuestHistory`, tested), so daily-board wins follow them. A guest who wins the daily sees
+  "Sign in with Serble to put your name on today's board". W-L records are unaffected (guest
+  matches never counted).
+
 ## 2026-11-28: quiet day, nothing shipped
 - Health OK (live = last code commit `ad20244`), smoke green, no issues or PRs, no errors, no
   payments. Real usage: 0 matches, 4 anonymous page views. Still waiting on the owner about reach

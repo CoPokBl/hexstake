@@ -18,3 +18,20 @@ test("synthetic guests are excluded from stats", () => {
   assert.equal((a.botResults as any[])[0].n, 1);
   assert.equal(a.synthetic, 1);
 });
+
+test("signing in claims a guest's matches", async () => {
+  const { claimGuestHistory } = await import("../server/auth");
+  const db = openDb(":memory:");
+  const t = Date.now();
+  db.prepare(`INSERT INTO matches (id, mode, p0, p1, p0_name, p1_name, seed, status, winner, turns, created_at, ended_at)
+              VALUES ('d1', 'daily', 'guest:abc', 'bot:hard', 'Guest1234', 'Boss', 1, 'finished', 0, 11, ?, ?)`).run(t, t);
+  db.prepare(`INSERT INTO matches (id, mode, p0, p1, p0_name, p1_name, seed, status, winner, turns, created_at, ended_at)
+              VALUES ('o1', 'daily', 'guest:other', 'bot:hard', 'Guest9', 'Boss', 1, 'finished', 0, 9, ?, ?)`).run(t, t);
+  claimGuestHistory(db, "guest:abc", "u1", "Alice");
+  const m = db.prepare("SELECT p0, p0_name FROM matches WHERE id = 'd1'").get() as any;
+  assert.deepEqual({ ...m }, { p0: "u1", p0_name: "Alice" });
+  const other = db.prepare("SELECT p0 FROM matches WHERE id = 'o1'").get() as any;
+  assert.equal(other.p0, "guest:other");
+  claimGuestHistory(db, "u1", "u2", "Bob"); // non-guest ids are never reassigned
+  assert.equal((db.prepare("SELECT p0 FROM matches WHERE id = 'd1'").get() as any).p0, "u1");
+});

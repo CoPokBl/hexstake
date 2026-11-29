@@ -918,6 +918,9 @@ function endPanel() {
       h("a", { class: "btn", href: "/" }, "Home"),
     ),
     m.mode === "daily" && m.you !== null ? h("p", {}, youWon ? `You beat today's map in ${m.lastResult?.turn ?? s.turn} turns. Fewer is better, so check the board on the home page.` : "The daily boss won this time. Same map until midnight UTC, so try a different plan!") : null,
+    m.mode === "daily" && youWon && me.user?.guest && me.signIn
+      ? h("p", { class: "small" }, h("a", { href: "/auth/login?return=/", "data-external": "" }, "Sign in with Serble"), " to put your name on today's board instead of a guest name. Your win comes with you.")
+      : null,
     me.user?.guest && m.mode === "bot" && youWon ? h("p", { class: "muted small" }, "Nice! ", h("a", { href: "/auth/login?return=/", "data-external": "" }, "Sign in with Serble"), " to play ranked and stake coins.") : null,
   );
 }

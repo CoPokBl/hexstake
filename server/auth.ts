@@ -93,7 +93,10 @@ export class Auth {
                 ON CONFLICT(id) DO UPDATE SET username = excluded.username, last_seen = excluded.last_seen`)
       .run(userId, username, t, t);
     this.storeTokens(userId, tokens);
-    if (previousGuest?.guest) this.db.prepare("DELETE FROM sessions WHERE id = ?").run(previousGuest.id);
+    if (previousGuest?.guest) {
+      claimGuestHistory(this.db, previousGuest.userId, userId, username);
+      this.db.prepare("DELETE FROM sessions WHERE id = ?").run(previousGuest.id);
+    }
     const s = this.createSession(userId, username);
     return { ...s, returnTo: p.returnTo };
   }
@@ -186,6 +189,17 @@ export class Auth {
   pruneSessions() {
     this.db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(now());
   }
+}
+
+/**
+ * When a guest signs in, move their matches and events to the new account so results such as a
+ * daily-board win follow them. Win/loss records aren't touched: guest matches never counted.
+ */
+export function claimGuestHistory(db: DB, guestId: string, userId: string, username: string) {
+  if (!guestId.startsWith("guest:")) return;
+  db.prepare("UPDATE matches SET p0 = ?, p0_name = ? WHERE p0 = ?").run(userId, username, guestId);
+  db.prepare("UPDATE matches SET p1 = ?, p1_name = ? WHERE p1 = ?").run(userId, username, guestId);
+  db.prepare("UPDATE events SET user_id = ? WHERE user_id = ?").run(userId, guestId);
 }
 
 function safeReturn(p: string): string {
