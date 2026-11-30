@@ -1,5 +1,12 @@
 # Maintenance log
 
+## 2026-11-30: quiet day, no changes
+- Health OK (sha-978e238 = last code commit), smoke green, no issues or PRs, no server or client
+  errors, no open payments, no feedback.
+- Zero real activity in the last 24h (3 synthetic smoke sessions only); the daily board is empty.
+- No data to act on, so nothing shipped. Reach is still the bottleneck; the questions to the owner
+  about an announcement and a weekly cadence are still open.
+
 ## 2026-11-29: guests keep their results when they sign in
 - Health OK, smoke green, no issues or PRs, no errors, no payments.
 - Activity is back: 5 daily-challenge plays by 2 players (CoPokBl 4 tries, best 12 turns). A guest
