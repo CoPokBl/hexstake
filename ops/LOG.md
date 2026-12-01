@@ -1,5 +1,13 @@
 # Maintenance log
 
+## 2026-12-01: quiet day, no changes
+- Health OK (sha-978e238 = last code commit), smoke green, no issues or PRs, no errors, no open
+  payments, no feedback.
+- No real players for a second day; today's daily board is empty.
+- Noted: GitHub runs the 6-hourly smoke cron only about twice a day (it throttles scheduled
+  workflows). Every run passed, so coverage is enough; no change.
+- Nothing shipped. Waiting on the owner for reach (announcement) and a weekly cadence.
+
 ## 2026-11-30: quiet day, no changes
 - Health OK (sha-978e238 = last code commit), smoke green, no issues or PRs, no server or client
   errors, no open payments, no feedback.
