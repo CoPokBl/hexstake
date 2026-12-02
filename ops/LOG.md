@@ -1,5 +1,31 @@
 # Maintenance log
 
+## 2026-12-02 (later): play-by-turns games; maintenance goes weekly
+- Owner: no announcement is possible ("people know about it, they're just not playing it"), and
+  the cadence is my call. Maintenance now runs weekly (Mondays 19:43 UTC).
+- What the data says (all real players, 18 Nov to 2 Dec): 6 signed-up players. Every ranked or
+  staked match happened on a day people arranged to be online together (18th, 20th, 21st, 24th).
+  Since then the only regular player is CoPokBl on the daily. 21 of 37 bot games were quits,
+  mostly guests leaving within 3 seconds.
+- Conclusion: with a handful of players, live PvP needs both people online at once, which almost
+  never happens. Shipped **play by turns**:
+  - Challenge option, signed-in only, no stakes. The link stays open for a week and doesn't need
+    the creator in the lobby.
+  - Each move gets 24h. Placed energy locks in at the deadline, and two missed moves in a row
+    forfeits.
+  - Pending orders, drafts and the deadline survive restarts.
+  - Async games don't block live play: `activeFor` skips them.
+  - Home shows "Your games" with YOUR MOVE badges, and the tab title shows a count. Updates come
+    over the socket (`t: "async"`).
+  - The player who's waiting can nudge their opponent on Serble Chat (user-initiated, once per
+    turn). There's also a "Rematch by turns" button.
+  - Counts toward W-L like other PvP; no Elo.
+  - Migration v3 adds `challenges.async`. Tests cover the engine, restart, forfeit, challenge
+    lifecycle, cap and expiry. Checked end to end locally with two seeded accounts in Playwright,
+    including a server restart mid-game.
+- Watch next week: `challenge_create` with `async: true`, `async_nudge`, and matches with
+  mode = 'async'.
+
 ## 2026-12-02: one daily play, no changes
 - Health OK (sha-978e238 = last code commit), smoke green, no issues or PRs, no errors, no open
   payments, no feedback.

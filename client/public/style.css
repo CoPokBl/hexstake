@@ -145,6 +145,7 @@ a.match-row:hover { text-decoration: none; border-color: var(--text-dim); }
 @media (prefers-color-scheme: dark) {
   .tag.staked, .tag.payout { background: #422006; color: #fcd34d; }
   .tag.ranked { background: #172554; color: #93c5fd; }
+  .tag.async { background: #1e1b4b; color: #c7d2fe; }
   .tag.win { background: #052e16; color: #6ee7b7; }
   .tag.loss { background: #450a0a; color: #fca5a5; }
 }
@@ -260,3 +261,9 @@ body.offline .offline-banner { display: block; }
 .guide li { margin-bottom: .3rem; }
 
 .btn:disabled { opacity: .6; cursor: not-allowed; }
+
+/* play-by-turns */
+.tag.async { background: #e0e7ff; color: #3730a3; }
+.your-games { margin: 0 0 1.5rem; }
+.your-games h2 { margin-bottom: .5rem; }
+.match-row.your-move { border-color: var(--accent); font-weight: 600; }

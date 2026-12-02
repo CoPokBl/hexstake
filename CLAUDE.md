@@ -17,7 +17,7 @@ secrets, operator endpoints and the economy.
 - Keep the bots ranked hard > normal > easy. A simulation harness is easy to write: see
   `test/game.test.ts` "hard bot beats easy bot".
 
-## Maintenance loop (what a scheduled session should do)
+## Maintenance loop (what a scheduled session should do; it runs weekly on Mondays)
 
 1. Check health: `curl -fsS https://hexstake.app/healthz`. If its `version` isn't `sha-<first 7 of main HEAD>`,
    the last deploy didn't land: read the Build & Deploy log, and re-run it with

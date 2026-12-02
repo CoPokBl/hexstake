@@ -115,6 +115,10 @@ const MIGRATIONS: string[] = [
     draws = (SELECT COUNT(*) FROM matches m WHERE m.status = 'finished' AND m.mode IN ('ranked','casual','staked')
              AND (m.p0 = users.id OR m.p1 = users.id) AND m.winner IS NULL);
   `,
+  // v3: play-by-turns challenges (no lobby presence needed, a day per move).
+  `
+  ALTER TABLE challenges ADD COLUMN async INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 export function openDb(path = join(config.dataDir, "hexstake.db")): DB {

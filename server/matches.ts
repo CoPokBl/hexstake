@@ -8,7 +8,7 @@ import { randomId } from "./crypto";
 import { DB, now, tx } from "./db";
 import { log } from "./log";
 
-export type Mode = "bot" | "ranked" | "casual" | "staked" | "daily";
+export type Mode = "bot" | "ranked" | "casual" | "staked" | "daily" | "async";
 
 /** The daily challenge map: same seed for everyone on a given UTC day. */
 export function dailySeed(date = new Date()): { day: string; seed: number } {
@@ -34,15 +34,20 @@ export interface Client {
 }
 
 /** Modes that count towards a player's W-L-D record and games played. */
-export const PVP_MODES: Mode[] = ["ranked", "casual", "staked"];
+export const PVP_MODES: Mode[] = ["ranked", "casual", "staked", "async"];
 
 const MAX_MISSED = 3;
 const TUTORIAL_PASSIVE_TURNS = 3;
 const TUTORIAL_TURN_SECONDS = 90;
 const FIRST_TURN_BONUS_MS = 8000;
+/** Play-by-turns matches: a day per move, and two missed moves in a row forfeits. */
+export const ASYNC_TURN_SECONDS = 24 * 3600;
+const ASYNC_MAX_MISSED = 2;
 
 export interface MatchHooks {
   onFinish(m: LiveMatch): Promise<void> | void;
+  /** A play-by-turns match changed (orders in, turn resolved, finished): tell both players. */
+  onAsyncUpdate?(m: LiveMatch): void;
 }
 
 export class LiveMatch {
@@ -74,6 +79,10 @@ export class LiveMatch {
     public createdAt: number,
   ) {}
 
+  get isAsync() {
+    return this.mode === "async";
+  }
+
   seatOf(userId: string): Player | null {
     if (this.seats[0].id === userId) return 0;
     if (this.seats[1].id === userId) return 1;
@@ -95,6 +104,7 @@ export class LiveMatch {
       eloChange: this.eloChange,
       turnSeconds: this.turnSeconds,
       tutorial: this.tutorial,
+      async: this.isAsync,
     };
   }
 
@@ -115,6 +125,13 @@ export class LiveMatch {
 
   start(extraMs = FIRST_TURN_BONUS_MS) {
     this.scheduleTurn(extraMs);
+  }
+
+  /** Resume a play-by-turns turn after a restart, keeping its deadline and any orders already in. */
+  resumeAt(deadline: number) {
+    this.clearTimers();
+    this.deadline = Math.max(deadline, now() + 5000);
+    this.timer = setTimeout(() => this.resolve(), this.deadline - now());
   }
 
   private scheduleTurn(extraMs = 0) {
@@ -156,6 +173,10 @@ export class LiveMatch {
       this.resolve();
     } else {
       this.broadcast(() => ({ t: "submitted", matchId: this.id, submitted: [this.pending[0] !== null, this.pending[1] !== null] }));
+      if (this.isAsync) {
+        this.mgr.persist(this);
+        this.mgr.hooks.onAsyncUpdate?.(this);
+      }
     }
     return null;
   }
@@ -166,6 +187,7 @@ export class LiveMatch {
     const err = validateOrders(this.state, p, orders);
     if (err) return err;
     this.drafts[p] = normalizeOrders(orders);
+    if (this.isAsync) this.mgr.persist(this);
     return null;
   }
 
@@ -192,7 +214,8 @@ export class LiveMatch {
     this.lastResult = result;
 
     if (!state.over) {
-      const afk = ([0, 1] as Player[]).filter((p) => this.missed[p] >= MAX_MISSED);
+      const limit = this.isAsync ? ASYNC_MAX_MISSED : MAX_MISSED;
+      const afk = ([0, 1] as Player[]).filter((p) => this.missed[p] >= limit);
       if (afk.length === 2) {
         this.state = { ...forfeit(state, 0, "abandon"), winner: null };
       } else if (afk.length === 1) {
@@ -207,6 +230,7 @@ export class LiveMatch {
     this.scheduleTurn();
     this.mgr.persist(this);
     this.broadcast((c) => ({ t: "turn", matchId: this.id, result, ...this.view(c.userId) }));
+    if (this.isAsync) this.mgr.hooks.onAsyncUpdate?.(this);
   }
 
   resign(p: Player) {
@@ -228,6 +252,7 @@ export class LiveMatch {
     }
     this.broadcast((c) => ({ t: "end", matchId: this.id, result: this.lastResult, ...this.view(c.userId) }));
     this.mgr.retire(this);
+    if (this.isAsync) this.mgr.hooks.onAsyncUpdate?.(this);
   }
 
   stop() {
@@ -257,13 +282,14 @@ export class MatchManager {
       m.tutorial = true;
       m.turnSeconds = TUTORIAL_TURN_SECONDS;
     }
+    if (mode === "async") m.turnSeconds = ASYNC_TURN_SECONDS;
     this.db
       .prepare(`INSERT INTO matches (id, mode, p0, p1, p0_name, p1_name, seed, stake, status, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`)
       .run(m.id, mode, seats[0].id, seats[1].id, seats[0].name, seats[1].name, seed, stake, m.createdAt);
     this.live.set(m.id, m);
+    m.start(mode === "async" ? 0 : FIRST_TURN_BONUS_MS);
     this.persist(m);
-    m.start();
     track("match_start", seats.find((s) => !s.bot)?.id ?? null, { mode, stake, id: m.id, bot: seats.find((s) => s.bot)?.bot });
     return m;
   }
@@ -272,15 +298,23 @@ export class MatchManager {
     return this.live.get(id) ?? this.recentlyEnded.get(id);
   }
 
+  /** The player's live (real-time) match. Play-by-turns matches don't count: they can run alongside. */
   activeFor(userId: string): LiveMatch | undefined {
-    for (const m of this.live.values()) if (m.seatOf(userId) !== null && !m.state.over) return m;
+    for (const m of this.live.values()) if (!m.isAsync && m.seatOf(userId) !== null && !m.state.over) return m;
     return undefined;
+  }
+
+  /** The player's ongoing play-by-turns matches. */
+  asyncFor(userId: string): LiveMatch[] {
+    return [...this.live.values()].filter((m) => m.isAsync && !m.state.over && m.seatOf(userId) !== null);
   }
 
   persist(m: LiveMatch) {
     const snap = JSON.stringify({
       state: m.state, botSeed: m.botSeed, history: m.history, missed: m.missed, seats: m.seats, lastResult: m.lastResult,
       tutorial: m.tutorial, turnSeconds: m.turnSeconds,
+      // Play-by-turns players come and go, so keep their orders and the deadline across restarts.
+      ...(m.isAsync ? { pending: m.pending, drafts: m.drafts, deadline: m.deadline } : {}),
     });
     this.db.prepare("UPDATE matches SET snapshot = ?, turns = ? WHERE id = ?").run(snap, m.state.turn - 1, m.id);
   }
@@ -335,7 +369,13 @@ export class MatchManager {
         m.tutorial = Boolean(snap.tutorial);
         m.turnSeconds = snap.turnSeconds ?? config.turnSeconds;
         this.live.set(m.id, m);
-        m.start(10_000); // give players time to reconnect
+        if (m.isAsync && snap.deadline) {
+          m.pending = snap.pending ?? [null, null];
+          m.drafts = snap.drafts ?? [null, null];
+          m.resumeAt(snap.deadline);
+        } else {
+          m.start(10_000); // give players time to reconnect
+        }
         log.info("resumed match", { id: m.id, turn: m.state.turn });
       } catch (e) {
         this.db.prepare("UPDATE matches SET status = 'cancelled', ended_at = ? WHERE id = ?").run(now(), r.id);

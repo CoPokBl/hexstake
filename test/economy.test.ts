@@ -167,3 +167,45 @@ test("payoutFor rounds the rake down", () => {
   assert.equal(eco.payoutFor(100), 190);
   cleanup();
 });
+
+test("play-by-turns challenge: no lobby presence needed, survives restart, starts an async match", async (t) => {
+  const { db, mm, eco, f, started, cleanup } = setup();
+  t.after(cleanup);
+  const g = { ...client("guest:x"), guest: true };
+  assert.match(String(eco.create(g, 0, false, undefined, true)), /sign in/);
+  assert.match(String(eco.create(client("alice"), 3, false, undefined, true)), /stake/);
+  const c = eco.create(client("alice"), 0, false, undefined, true);
+  assert.equal(typeof c, "object");
+  const code = (c as any).code as string;
+  // The creator leaves and the server restarts: a live lobby would be cancelled, this one isn't.
+  eco.creatorConnected("alice", false);
+  eco.sweepLobbies();
+  const eco2 = new Economy(db, mm, () => {}, (m) => started.push(m), (id, name) => ({ id, name, elo: 1000 }), f.api, () => true);
+  eco2.start();
+  eco2.stop();
+  assert.equal(eco.get(code)!.status, "open");
+  // Bob accepts while alice is away and while he's in a live match of his own.
+  const live = mm.create("bot", [{ id: "bob", name: "BOB", elo: 1000 }, { id: "bot:easy", name: "Bot", elo: 800, bot: "easy" }]);
+  const r = await eco.accept(code, client("bob"));
+  assert.equal(typeof r, "object", typeof r === "string" ? r : "");
+  assert.equal(started.length, 1);
+  const m = started[0];
+  assert.equal(m.mode, "async");
+  assert.equal(m.turnSeconds, 24 * 3600);
+  assert.equal(mm.activeFor("bob"), live, "the async game doesn't count as bob's live match");
+  assert.deepEqual(mm.asyncFor("alice").map((x) => x.id), [m.id]);
+  assert.equal(f.proposals.size, 0, "no coins involved");
+  cleanup();
+});
+
+test("play-by-turns challenges are capped per player and expire", () => {
+  const { db, eco, cleanup } = setup();
+  const codes: string[] = [];
+  for (let i = 0; i < 5; i++) codes.push((eco.create(client("alice"), 0, false, undefined, true) as any).code);
+  assert.match(String(eco.create(client("alice"), 0, false, undefined, true)), /already have 5/);
+  db.prepare("UPDATE challenges SET expires_at = 0 WHERE code = ?").run(codes[0]);
+  eco.sweepLobbies();
+  assert.equal(eco.get(codes[0])!.status, "expired");
+  assert.equal(typeof eco.create(client("alice"), 0, false, undefined, true), "object");
+  cleanup();
+});

@@ -71,3 +71,32 @@ test("only player-vs-player matches count towards win/loss records", async () =>
   assert.deepEqual({ ...b }, { games: 1, wins: 0, losses: 1 });
   for (const m of mm.live.values()) m.stop();
 });
+
+test("play-by-turns: orders and deadline survive a restart, two missed days forfeit", () => {
+  const db = openDb(":memory:");
+  const mm = new MatchManager(db);
+  const m = mm.create("async", [{ id: "a", name: "A", elo: 1000 }, { id: "b", name: "B", elo: 1000 }], 0, { swap: false });
+  assert.ok(m.deadline - Date.now() > 23 * 3600_000);
+  assert.equal(mm.activeFor("a"), undefined);
+  const t = [...targetable(m.state, 0)].find((i) => m.state.cells[i].owner === null)!;
+  assert.equal(m.submit(0, { [t]: 2 }), null);
+  const deadline = m.deadline;
+  mm.shutdown();
+
+  const mm2 = new MatchManager(db);
+  mm2.resumeAll();
+  const r = mm2.get(m.id)!;
+  assert.equal(r.mode, "async");
+  assert.equal(r.deadline, deadline);
+  assert.deepEqual(r.pending, [{ [t]: 2 }, null]);
+  assert.equal(r.view("a").async, true);
+  // B never moves: the first timeout is a miss, the second forfeits.
+  (r as any).resolve();
+  assert.equal(r.state.over, false);
+  assert.equal(r.history[0][0][t], 2, "A's orders from before the restart were played");
+  (r as any).resolve();
+  assert.equal(r.state.over, true);
+  assert.equal(r.state.winner, 0);
+  assert.equal(r.state.endReason, "abandon");
+  for (const x of mm2.live.values()) x.stop();
+});

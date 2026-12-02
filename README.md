@@ -11,6 +11,9 @@ about three minutes.
 - **Ranked** matchmaking with an Elo ladder (sign in with [Serble](https://serble.net)).
 - **Challenges**: send a link to a friend or open a public lobby, and optionally
   **stake Serble coins**. The winner takes the pot minus a 5% house cut.
+- **Play by turns**: a challenge option for friends who can't be online at the same time. Each
+  move gets a day, open games are listed under "Your games" on the home page, and you can nudge
+  your opponent on Serble Chat.
 - **Serble Chat friends**: see your friends and DM them a challenge.
 - Replays of every match, spectating of live ones, installable on phones (PWA).
 

@@ -10,7 +10,7 @@ import { Chat, ChatNeedsConnect } from "./chat";
 import { config } from "./config";
 import { randomId } from "./crypto";
 import { openDb, now } from "./db";
-import { Economy } from "./economy";
+import { Challenge, Economy } from "./economy";
 import { log } from "./log";
 import { Client, dailySeed, LiveMatch, MatchManager, Seat } from "./matches";
 import { economyReady, saveSecrets, secrets, signInReady } from "./secrets";
@@ -44,8 +44,37 @@ function attachPlayers(m: LiveMatch) {
   }
 }
 
-const economy = new Economy(db, mm, notify, attachPlayers, seatFor);
+/**
+ * A challenge became a match. Live matches pull both players in. A play-by-turns match only opens
+ * for the player who just accepted; the challenger may be busy elsewhere, so they get a heads-up.
+ */
+function onChallengeMatch(m: LiveMatch, c: Challenge) {
+  if (!m.isAsync) return attachPlayers(m);
+  for (const cl of byUser.get(c.acceptor!) ?? []) {
+    m.subscribers.add(cl);
+    cl.send({ t: "match", ...m.view(cl.userId) });
+  }
+  notify(c.creator, { t: "toast", text: `${c.acceptor_name} accepted your play-by-turns challenge. Your move!` });
+}
+
+/** Summary of a player's play-by-turns games, for the home page. */
+function asyncGames(userId: string) {
+  return mm.asyncFor(userId).map((m) => {
+    const you = m.seatOf(userId)!;
+    const them = you === 0 ? 1 : 0;
+    return {
+      id: m.id, turn: m.state.turn, maxTurns: m.state.config.maxTurns, deadline: m.deadline,
+      opponent: m.seats[them].name, yourMove: m.pending[you] === null, theirMove: m.pending[them] === null,
+    };
+  }).sort((a, b) => Number(b.yourMove) - Number(a.yourMove) || a.deadline - b.deadline);
+}
+
+const nudged = new Set<string>();
+const economy = new Economy(db, mm, notify, onChallengeMatch, seatFor);
 mm.hooks.onFinish = (m) => economy.settle(m);
+mm.hooks.onAsyncUpdate = (m) => {
+  for (const seat of m.seats) notify(seat.id, { t: "async", games: asyncGames(seat.id) });
+};
 
 // ------------------------------------------------------------------ matchmaking
 
@@ -338,6 +367,12 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, session:
     return send(res, 200, economy.view(c, session?.userId ?? null));
   }
   if (path === "/api/payments") return send(res, 200, economy.paymentsFor(needUser().userId));
+  if (path === "/api/async" && method === "GET") {
+    if (!session || session.guest) return send(res, 200, { games: [], challenges: [] });
+    const open = db.prepare("SELECT * FROM challenges WHERE creator = ? AND async = 1 AND status = 'open' ORDER BY created_at DESC")
+      .all(session.userId) as unknown as Challenge[];
+    return send(res, 200, { games: asyncGames(session.userId), challenges: open.map((c) => economy.view(c, session.userId)) });
+  }
 
   if (path === "/api/friends") {
     const s = needUser();
@@ -589,14 +624,16 @@ function onSocket(ws: WebSocket, session: Session) {
         const stake = Math.floor(Number(msg.stake ?? 0));
         const friendId = typeof msg.friendId === "string" ? msg.friendId : undefined;
         if (friendId && client.guest) return err("sign in with Serble first");
-        const c = economy.create(client, stake, Boolean(msg.public) && !friendId, friendId);
+        const isAsync = msg.async === true;
+        const c = economy.create(client, stake, Boolean(msg.public) && !friendId, friendId, isAsync);
         if (typeof c === "string") return err(c);
         client.send({ t: "challenge", challenge: economy.view(c, client.userId) });
         if (friendId) {
           const link = `${config.publicUrl}/c/${c.code}`;
           const stakeText = stake > 0 ? ` for **${stake} coins**` : "";
+          const pace = isAsync ? " We play by turns: a day per move, so play whenever you like." : "";
           chat
-            .sendDm(client.userId, friendId, `⬡ I challenge you to a game of Hexstake${stakeText}! Join here: ${link}`)
+            .sendDm(client.userId, friendId, `⬡ I challenge you to a game of Hexstake${stakeText}!${pace} Join here: ${link}`)
             .then(() => {
               client.send({ t: "toast", text: "Challenge sent on Serble Chat" });
               track("friend_challenge_sent", client.userId, { stake });
@@ -605,6 +642,30 @@ function onSocket(ws: WebSocket, session: Session) {
               client.send({ t: "toast", text: `Couldn't send the DM (${e instanceof ChatNeedsConnect ? "connect Serble Chat first" : String(e.message ?? e)}). Share the link instead.` });
             });
         }
+        return;
+      }
+      case "nudge": {
+        // Remind a play-by-turns opponent on Serble Chat, once per turn, when asked to.
+        const m = mm.get(String(msg.matchId));
+        const p = m?.seatOf(client.userId);
+        if (!m || p === null || p === undefined || !m.isAsync || m.state.over) return err("nothing to nudge");
+        const them = p === 0 ? 1 : 0;
+        if (m.pending[them] !== null) return err("they've already moved");
+        const key = `${m.id}:${m.state.turn}:${p}`;
+        if (nudged.has(key)) return err("you already nudged them this turn");
+        if (nudged.size > 5000) nudged.clear();
+        nudged.add(key);
+        const hours = Math.max(1, Math.round((m.deadline - now()) / 3600_000));
+        chat
+          .sendDm(client.userId, m.seats[them].id, `⬡ Your move in our Hexstake game (turn ${m.state.turn}, ${hours}h left): ${config.publicUrl}/m/${m.id}`)
+          .then(() => {
+            client.send({ t: "toast", text: `Nudged ${m.seats[them].name} on Serble Chat` });
+            track("async_nudge", client.userId, { id: m.id });
+          })
+          .catch((e) => {
+            nudged.delete(key);
+            client.send({ t: "toast", text: `Couldn't send the DM (${e instanceof ChatNeedsConnect ? "connect Serble Chat on the Friends page first" : String(e.message ?? e)}).` });
+          });
         return;
       }
       case "challenge.join": {

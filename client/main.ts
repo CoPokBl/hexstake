@@ -18,11 +18,16 @@ interface MatchView {
   deadline: number; serverNow: number; submitted: [boolean, boolean]; lastResult: TurnResult | null; eloChange: number | null;
   turnSeconds: number;
   tutorial?: boolean;
+  async?: boolean;
 }
 interface ChallengeView {
   code: string; creator: { id: string; name: string }; acceptor: { id: string; name: string } | null; stake: number;
   public: boolean; status: string; matchId: string | null; paid: { creator: boolean; acceptor: boolean };
   yourPayment: { status: string; consentUrl: string | null } | null; creatorOnline: boolean; payout: number; rakePercent: number;
+  async?: boolean;
+}
+interface AsyncGame {
+  id: string; turn: number; maxTurns: number; deadline: number; opponent: string; yourMove: boolean; theirMove: boolean;
 }
 
 // ------------------------------------------------------------------ state
@@ -135,6 +140,11 @@ function onMessage(msg: any) {
         renderMatchHud();
         setTimeout(renderMatchHud, 1650);
       }
+      break;
+    case "async":
+      asyncGames = msg.games;
+      updateAsyncBadge();
+      renderAsyncGames();
       break;
     case "challenge":
       challenge = msg.challenge;
@@ -289,6 +299,7 @@ function renderHome() {
       preview,
     ),
     h("div", { class: "presence", id: "presence" }),
+    h("section", { class: "your-games", id: "your-games", hidden: true }),
     h("section", { class: "daily", id: "daily" },
       h("div", { class: "daily-text" },
         h("h2", {}, "Daily challenge"),
@@ -307,7 +318,7 @@ function renderHome() {
         )),
       card("Ranked", "Get matched with a player near your rating. Climb the ladder.",
         h("div", { class: "queue-ui" }, h("button", { class: "btn primary", id: "queue-btn", onclick: toggleQueue }, queueing ? "Cancel search" : "Find a match"))),
-      card("Challenge", "Send a link to a friend, or open a public lobby. Optionally stake Serble coins: the winner takes the pot.",
+      card("Challenge", "Send a link to a friend or open a public lobby. Play live, or by turns with a day per move. Live matches can stake Serble coins.",
         h("div", { class: "row" },
           h("button", { class: "btn", onclick: () => openChallengeDialog() }, "Create challenge"),
           signedIn ? h("a", { class: "btn", href: "/friends" }, "Friends") : null,
@@ -350,7 +361,7 @@ function renderHome() {
     if (!d.live.length && !d.recent.length) el.append(h("p", { class: "muted" }, "No player-vs-player matches yet. Be the first!"));
     for (const m of d.live) {
       el.append(h("a", { class: "match-row live", href: `/m/${m.id}` },
-        h("span", { class: "tag live" }, "LIVE"), ` ${m.seats[0].name} vs ${m.seats[1].name}`,
+        m.mode === "async" ? h("span", { class: "tag async" }, "BY TURNS") : h("span", { class: "tag live" }, "LIVE"), ` ${m.seats[0].name} vs ${m.seats[1].name}`,
         h("span", { class: "muted" }, ` · turn ${m.turn}${m.stake ? ` · ${m.stake}⬡` : ""}`)));
     }
     for (const m of d.recent) {
@@ -360,6 +371,7 @@ function renderHome() {
         h("span", { class: "muted" }, ` · ${w ? `${w} won` : "draw"}${m.stake ? ` · ${m.stake}⬡` : ""} · ${timeAgo(m.ended_at)}`)));
     }
   });
+  if (signedIn) void loadAsyncGames();
   void updatePresence();
   const presenceTimer = window.setInterval(() => {
     if (!document.getElementById("presence")) return clearInterval(presenceTimer);
@@ -391,6 +403,53 @@ function card(title: string, text: string, actions: Node) {
 }
 function stat(n: number, label: string) {
   return h("div", { class: "stat" }, h("b", {}, String(n ?? 0)), h("span", {}, label));
+}
+
+// ------------------------------------------------------------------ play-by-turns games
+
+let asyncGames: AsyncGame[] = [];
+let asyncChallenges: ChallengeView[] = [];
+
+async function loadAsyncGames() {
+  const d = await api("/api/async");
+  if (!d) return;
+  asyncGames = d.games ?? [];
+  asyncChallenges = d.challenges ?? [];
+  updateAsyncBadge();
+  renderAsyncGames();
+}
+
+function hoursLeft(deadline: number) {
+  const ms = Math.max(0, deadline - (Date.now() + clockSkew));
+  const hrs = Math.floor(ms / 3600_000);
+  return hrs >= 1 ? `${hrs}h left` : `${Math.max(1, Math.ceil(ms / 60_000))}m left`;
+}
+
+/** Show how many games are waiting on you in the tab title. */
+function updateAsyncBadge() {
+  const n = asyncGames.filter((g) => g.yourMove).length;
+  document.title = `${n ? `(${n}) ` : ""}${document.title.replace(/^\(\d+\) /, "")}`;
+}
+
+function renderAsyncGames() {
+  const el = document.getElementById("your-games");
+  if (!el) return;
+  clear(el);
+  el.hidden = !asyncGames.length && !asyncChallenges.length;
+  if (el.hidden) return;
+  el.append(h("h2", {}, "Your games"));
+  for (const g of asyncGames) {
+    el.append(h("a", { class: `match-row ${g.yourMove ? "your-move" : ""}`, href: `/m/${g.id}` },
+      g.yourMove ? h("span", { class: "tag live" }, "YOUR MOVE") : h("span", { class: "tag async" }, "waiting"),
+      ` vs ${g.opponent}`,
+      h("span", { class: "muted" }, ` · turn ${g.turn}/${g.maxTurns} · ${hoursLeft(g.deadline)}`),
+      h("span", { class: "go" }, g.yourMove ? "Play →" : "View →")));
+  }
+  for (const c of asyncChallenges) {
+    el.append(h("a", { class: "match-row", href: `/c/${c.code}` },
+      h("span", { class: "tag async" }, "open"), ` Challenge ${c.code}`,
+      h("span", { class: "muted" }, " · waiting for someone to accept"), h("span", { class: "go" }, "Share →")));
+  }
 }
 
 /** "Who's around" line on the home page; the call to action changes with what's happening. */
@@ -460,6 +519,9 @@ function openChallengeDialog(friend?: { id: string; username: string }) {
   const canStake = me.economy && me.user && !me.user.guest;
   const stakeInput = h("input", { type: "number", min: "0", max: String(me.maxStake), step: "1", value: "0", inputmode: "numeric" }) as HTMLInputElement;
   const pub = h("input", { type: "checkbox", checked: !friend }) as HTMLInputElement;
+  const signedIn = Boolean(me.user && !me.user.guest);
+  const byTurns = h("input", { type: "checkbox", disabled: !signedIn }) as HTMLInputElement;
+  const stakeField = h("div", {});
   const payoutText = h("p", { class: "muted small" });
   const upd = () => {
     const s = Math.max(0, Math.floor(Number(stakeInput.value) || 0));
@@ -468,26 +530,35 @@ function openChallengeDialog(friend?: { id: string; username: string }) {
   };
   stakeInput.oninput = upd;
   upd();
+  byTurns.onchange = () => (stakeField.hidden = byTurns.checked);
   const dlg = h("dialog", { class: "modal" },
     h("h3", {}, friend ? `Challenge ${friend.username}` : "Create a challenge"),
-    canStake
-      ? h("label", { class: "field" }, "Stake (Serble coins)", stakeInput)
-      : h("p", { class: "muted small" }, me.user?.guest || !me.user ? "Sign in with Serble to play for coins." : "Coin stakes are unavailable right now."),
-    canStake ? payoutText : null,
+    h("label", { class: "check" }, byTurns, " Play by turns"),
+    h("p", { class: "muted small" }, signedIn
+      ? "A day per move, so you can both play whenever you like. Your game waits on the home page."
+      : "Sign in with Serble to play by turns."),
+    stakeField,
     friend ? null : h("label", { class: "check" }, pub, " List in the public lobby"),
     h("div", { class: "row" },
       h("button", {
         class: "btn primary",
         onclick: () => {
-          const stake = canStake ? Math.max(0, Math.floor(Number(stakeInput.value) || 0)) : 0;
-          send({ t: "challenge.create", stake, public: pub.checked, friendId: friend?.id });
-          void track("ui_challenge_create", { stake, friend: Boolean(friend) });
+          const isAsync = byTurns.checked;
+          const stake = canStake && !isAsync ? Math.max(0, Math.floor(Number(stakeInput.value) || 0)) : 0;
+          send({ t: "challenge.create", stake, public: pub.checked, friendId: friend?.id, async: isAsync });
+          void track("ui_challenge_create", { stake, friend: Boolean(friend), async: isAsync });
           dlg.close();
         },
       }, friend ? "Send challenge" : "Create"),
       h("button", { class: "btn", onclick: () => dlg.close() }, "Cancel"),
     ),
   ) as HTMLDialogElement;
+  stakeField.append(
+    canStake
+      ? h("label", { class: "field" }, "Stake (Serble coins)", stakeInput)
+      : h("p", { class: "muted small" }, me.user?.guest || !me.user ? "Sign in with Serble to play for coins." : "Coin stakes are unavailable right now."),
+    canStake ? payoutText : "",
+  );
   document.body.append(dlg);
   dlg.addEventListener("close", () => dlg.remove());
   dlg.showModal();
@@ -520,7 +591,7 @@ function renderChallenge() {
     h("div", { class: "lobby-head" },
       h("span", { class: "code" }, c.code),
       h("h2", {}, `${c.creator.name}'s challenge`),
-      h("p", { class: "lead" }, c.stake > 0 ? `Stake: ${c.stake} coins each · winner takes ${c.payout}` : "Friendly match (no stakes)"),
+      h("p", { class: "lead" }, c.async ? "Played by turns: a day per move" : c.stake > 0 ? `Stake: ${c.stake} coins each · winner takes ${c.payout}` : "Friendly match (no stakes)"),
     ),
   );
   if (c.status === "started" && c.matchId) {
@@ -547,15 +618,19 @@ function renderChallenge() {
           h("button", { class: "btn", onclick: () => { void navigator.clipboard?.writeText(link); toast("Link copied"); } }, "Copy"),
           (navigator as any).share ? h("button", { class: "btn", onclick: () => (navigator as any).share({ title: "Hexstake challenge", url: link }) }, "Share") : null,
         ),
-        h("p", { class: "muted small" }, "Keep this page open. The lobby closes if you leave for more than a minute or so."),
+        h("p", { class: "muted small" }, c.async
+          ? "No need to keep this page open: the game shows up under Your games on the home page once someone accepts. The link works for a week."
+          : "Keep this page open. The lobby closes if you leave for more than a minute or so."),
         h("button", { class: "btn danger", onclick: () => send({ t: "challenge.cancel", code: c.code }) }, "Cancel challenge"),
       );
     } else {
       el.append(
-        ...(c.creatorOnline ? [] : [h("p", { class: "warn" }, `${c.creator.name} isn't in the lobby right now.`)]),
+        ...(c.creatorOnline || c.async ? [] : [h("p", { class: "warn" }, `${c.creator.name} isn't in the lobby right now.`)]),
+        c.async ? h("p", {}, `You each get a day for every move, so ${c.creator.name} doesn't need to be online.`) : "",
         h("button", {
           class: "btn primary big",
           onclick: async () => {
+            if (c.async && !requireSignIn("Play-by-turns games are saved to your Serble account.")) return;
             if (c.stake > 0 && !requireSignIn("Coin matches pay out to your Serble account.")) return;
             if (!(await ensureSession())) return;
             send({ t: "challenge.accept", code: c.code });
@@ -607,7 +682,7 @@ async function renderLobby() {
   if (!rows.length) list.append(h("p", { class: "muted" }, "No open lobbies right now. Create one and share the link!"));
   for (const c of rows) {
     list.append(h("a", { class: "match-row", href: `/c/${c.code}` },
-      h("b", {}, c.creator.name), h("span", { class: "muted" }, c.stake ? ` · ${c.stake} coins (winner gets ${c.payout})` : " · friendly"),
+      h("b", {}, c.creator.name), h("span", { class: "muted" }, c.async ? " · by turns" : c.stake ? ` · ${c.stake} coins (winner gets ${c.payout})` : " · friendly"),
       h("span", { class: "go" }, "Join →")));
   }
 }
@@ -750,8 +825,8 @@ function updateTimer() {
     return;
   }
   const left = Math.max(0, match.deadline - (Date.now() + clockSkew));
-  el.textContent = `${Math.ceil(left / 1000)}s`;
-  el.classList.toggle("urgent", left < 5000);
+  el.textContent = match.async ? hoursLeft(match.deadline) : `${Math.ceil(left / 1000)}s`;
+  el.classList.toggle("urgent", match.async ? left < 3600_000 : left < 5000);
   const bar = document.getElementById("timebar");
   if (bar) bar.style.width = `${Math.min(100, (left / (match.turnSeconds * 1000)) * 100)}%`;
 }
@@ -797,7 +872,7 @@ function renderMatchHud() {
   hud.append(
     h("div", { class: "turnline" },
       h("span", {}, s.over ? "Match over" : `Turn ${s.turn} / ${s.config.maxTurns}`),
-      match.stake ? h("span", { class: "tag staked" }, `${match.stake * 2}⬡ pot`) : h("span", { class: `tag ${match.mode}` }, match.mode),
+      match.stake ? h("span", { class: "tag staked" }, `${match.stake * 2}⬡ pot`) : h("span", { class: `tag ${match.mode}` }, match.async ? "by turns" : match.mode),
       h("span", { id: "timer", class: "timer" })),
     h("div", { class: "timebar-wrap" }, h("div", { id: "timebar", class: "timebar" })),
     seatLine(me_, "mine"),
@@ -824,7 +899,17 @@ function renderMatchHud() {
   }
   // In the tutorial, the first action must be a tap on the board, not Pass turn.
   const lockBlocked = Boolean(activeTutorial?.blocksLockIn);
-  if (match.submitted[me_]) {
+  if (match.submitted[me_] && match.async) {
+    const opp = match.seats[them].name;
+    controls.append(
+      h("p", { class: "locked" }, `Orders locked in. Waiting for ${opp}.`),
+      h("p", { class: "muted small" }, "You can close this page. The game waits under Your games on the home page."),
+      h("div", { class: "row" },
+        me.chat ? h("button", { class: "btn", onclick: () => send({ t: "nudge", matchId: match!.id }) }, `Nudge ${opp} on Serble Chat`) : "",
+        h("a", { class: "btn", href: "/" }, "Home"),
+      ),
+    );
+  } else if (match.submitted[me_]) {
     controls.append(h("p", { class: "locked" }, "Orders locked in. Waiting for your opponent…"));
   } else {
     // Phones: a fixed bar keeps the key actions on screen (hidden on wide screens via CSS).
@@ -842,7 +927,8 @@ function renderMatchHud() {
         h("button", { class: `btn small ${eraser ? "on" : ""}`, onclick: toggleEraser, title: "Remove energy (or right-click)" }, "−"),
       ),
       incomeLine(s, me_),
-      h("p", { class: "muted small" }, "Tap highlighted hexes to place energy: on your own hexes to fortify, on neighbours to claim or attack. Placed energy locks in automatically when time runs out."),
+      h("p", { class: "muted small" }, "Tap highlighted hexes to place energy: on your own hexes to fortify, on neighbours to claim or attack. Placed energy locks in automatically when time runs out.",
+        match.async ? " Missing two turns in a row forfeits the game." : ""),
       h("div", { class: "row" },
         lockBlocked
           ? h("button", { class: "btn big grow", disabled: true }, "Tap the pulsing hex first")
@@ -898,7 +984,7 @@ function endPanel() {
   const draw = s.winner === null;
   const loserIsYou = m.you !== null && s.winner !== null && s.winner !== m.you;
   const reason = s.endReason === "abandon"
-    ? (loserIsYou ? "missing three turns in a row" : "the other player leaving")
+    ? (loserIsYou ? `missing ${m.async ? "two" : "three"} turns in a row` : m.async ? "the other player running out of time" : "the other player leaving")
     : s.endReason === "forfeit"
       ? (loserIsYou ? "resignation" : "the other player resigning")
       : { home: "home captured", turns: "most territory" }[s.endReason ?? "turns"] ?? "";
@@ -914,6 +1000,14 @@ function endPanel() {
       m.mode === "daily" ? h("button", { class: "btn primary", onclick: () => playDaily() }, "Try today's map again") : null,
       m.mode === "bot" && !m.tutorial ? h("button", { class: "btn primary", onclick: () => playBot(m.seats.find((x) => x.bot)?.bot ?? "normal") }, "Rematch") : null,
       m.mode === "ranked" ? h("button", { class: "btn primary", onclick: () => { navigate("/"); toggleQueue(); } }, "Play again") : null,
+      m.async && m.you !== null ? h("button", {
+        class: "btn primary",
+        onclick: () => {
+          const opp = m.seats[m.you === 0 ? 1 : 0];
+          send({ t: "challenge.create", stake: 0, public: false, friendId: opp.id, async: true });
+          void track("ui_async_rematch");
+        },
+      }, "Rematch by turns") : null,
       h("a", { class: "btn", href: `/m/${m.id}?replay=1`, onclick: (e: Event) => { e.preventDefault(); match = null; navigate(`/m/${m.id}`); } }, "Replay"),
       h("a", { class: "btn", href: "/" }, "Home"),
     ),
@@ -1139,6 +1233,7 @@ function renderRules() {
       h("li", {}, "Capture the enemy home for an instant win."),
       h("li", {}, "Otherwise, after 30 turns, the player holding the most hexes wins (ties go to total strength)."),
       h("li", {}, "Missing three turns in a row forfeits the match."),
+      h("li", {}, h("b", {}, "Play by turns"), ": a challenge option for friends who can't play at the same time. Each move gets a day, the game waits under Your games on the home page, and missing two moves in a row forfeits."),
     ),
     h("h3", {}, "Tips"),
     h("ul", {},

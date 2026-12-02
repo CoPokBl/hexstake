@@ -32,6 +32,8 @@ export interface Challenge {
   match_id: string | null;
   created_at: number;
   expires_at: number;
+  /** 1 for play-by-turns challenges. */
+  async: number;
 }
 
 export interface Payment {
@@ -51,6 +53,8 @@ export interface Payment {
 
 const LOBBY_GRACE_MS = 90_000;
 const FUNDING_TIMEOUT_MS = 15 * 60_000;
+const ASYNC_CHALLENGE_DAYS = 7;
+const MAX_OPEN_ASYNC = 5;
 
 export class Economy {
   private creatorPresence = new Map<string, number>(); // code -> last time creator seen (0 = connected)
@@ -61,7 +65,7 @@ export class Economy {
     private db: DB,
     private mm: MatchManager,
     private notify: (userId: string, msg: object) => void,
-    private onMatchStart: (m: LiveMatch) => void,
+    private onMatchStart: (m: LiveMatch, c: Challenge) => void,
     private seatFor: (userId: string, name: string) => Seat,
     private api: SerbleApi = serbleApi,
     private ready: () => boolean = economyReady,
@@ -73,7 +77,8 @@ export class Economy {
     this.pollTimer.unref();
     this.payoutTimer.unref();
     // Lobbies don't survive a restart (creators must reconnect): cancel and refund any funding.
-    const stale = this.db.prepare("SELECT * FROM challenges WHERE status IN ('open','funding')").all() as unknown as Challenge[];
+    // Play-by-turns challenges don't need anyone present, so they survive.
+    const stale = this.db.prepare("SELECT * FROM challenges WHERE status IN ('open','funding') AND async = 0").all() as unknown as Challenge[];
     for (const c of stale) this.cancelChallenge(c.code, "server restart");
     this.refundCancelledMatches();
     void this.processPayouts();
@@ -103,6 +108,7 @@ export class Economy {
       public: Boolean(c.public),
       status: c.status,
       matchId: c.match_id,
+      async: Boolean(c.async),
       paid: {
         creator: payments.some((p) => p.user_id === c.creator && p.status === "paid"),
         acceptor: payments.some((p) => p.user_id === c.acceptor && p.status === "paid"),
@@ -124,10 +130,11 @@ export class Economy {
     const rows = this.db
       .prepare("SELECT * FROM challenges WHERE status = 'open' AND public = 1 ORDER BY stake DESC, created_at DESC LIMIT 50")
       .all() as unknown as Challenge[];
-    return rows.filter((c) => this.creatorPresence.get(c.code) === 0).map((c) => this.view(c, null));
+    return rows.filter((c) => c.async || this.creatorPresence.get(c.code) === 0).map((c) => this.view(c, null));
   }
 
-  create(creator: Client, stake: number, isPublic: boolean, target?: string): Challenge | string {
+  create(creator: Client, stake: number, isPublic: boolean, target?: string, isAsync = false): Challenge | string {
+    if (isAsync) return this.createAsync(creator, stake, isPublic, target);
     if (!Number.isInteger(stake) || stake < 0) return "stake must be a whole number of coins";
     if (stake > config.maxStake) return `max stake is ${config.maxStake}`;
     if (stake > 0 && creator.guest) return "sign in with Serble to play for coins";
@@ -150,16 +157,39 @@ export class Economy {
     return this.get(code)!;
   }
 
+  /** A play-by-turns challenge: no stake, no lobby to sit in, open for a week. */
+  private createAsync(creator: Client, stake: number, isPublic: boolean, target?: string): Challenge | string {
+    if (creator.guest) return "sign in with Serble to play by turns";
+    if (stake !== 0) return "play-by-turns games can't have a coin stake";
+    const open = this.db
+      .prepare("SELECT COUNT(*) n FROM challenges WHERE creator = ? AND async = 1 AND status = 'open'")
+      .get(creator.userId) as { n: number };
+    if (open.n >= MAX_OPEN_ASYNC) return `you already have ${MAX_OPEN_ASYNC} open play-by-turns challenges`;
+    let code = shortCode();
+    while (this.get(code)) code = shortCode();
+    const t = now();
+    this.db
+      .prepare(`INSERT INTO challenges (code, creator, creator_name, stake, public, target_user, status, created_at, expires_at, async)
+                VALUES (?, ?, ?, 0, ?, ?, 'open', ?, ?, 1)`)
+      .run(code, creator.userId, creator.name, isPublic ? 1 : 0, target ?? null, t, t + ASYNC_CHALLENGE_DAYS * 86400_000);
+    track("challenge_create", creator.userId, { stake: 0, public: isPublic, friend: Boolean(target), async: true });
+    return this.get(code)!;
+  }
+
   /** Called by the socket layer to track whether the creator is still in their lobby. */
   creatorConnected(userId: string, connected: boolean) {
     const rows = this.db
-      .prepare("SELECT code FROM challenges WHERE creator = ? AND status IN ('open','funding')")
+      .prepare("SELECT code FROM challenges WHERE creator = ? AND status IN ('open','funding') AND async = 0")
       .all(userId) as { code: string }[];
     for (const r of rows) this.creatorPresence.set(r.code, connected ? 0 : now());
   }
 
   sweepLobbies() {
     const t = now();
+    const expired = this.db
+      .prepare("SELECT code FROM challenges WHERE async = 1 AND status = 'open' AND expires_at < ?")
+      .all(t) as { code: string }[];
+    for (const e of expired) this.cancelChallenge(e.code, "expired", "expired");
     for (const [code, seen] of this.creatorPresence) {
       const c = this.get(code);
       if (!c || (c.status !== "open" && c.status !== "funding")) {
@@ -188,8 +218,12 @@ export class Economy {
     if (c.creator === acceptor.userId) return "you can't accept your own challenge";
     if (c.target_user && c.target_user !== acceptor.userId) return "this challenge is for someone else";
     if (c.stake > 0 && acceptor.guest) return "sign in with Serble to play for coins";
-    if (this.creatorPresence.get(c.code) !== 0) return "the challenger isn't in the lobby right now";
-    if (this.mm.activeFor(acceptor.userId)) return "finish your current match first";
+    if (c.async) {
+      if (acceptor.guest) return "sign in with Serble to play by turns";
+    } else {
+      if (this.creatorPresence.get(c.code) !== 0) return "the challenger isn't in the lobby right now";
+      if (this.mm.activeFor(acceptor.userId)) return "finish your current match first";
+    }
 
     this.db
       .prepare("UPDATE challenges SET status = 'funding', acceptor = ?, acceptor_name = ? WHERE code = ? AND status = 'open'")
@@ -296,14 +330,14 @@ export class Economy {
 
   private launch(c: Challenge): Challenge {
     const seats: [Seat, Seat] = [this.seatFor(c.creator, c.creator_name), this.seatFor(c.acceptor!, c.acceptor_name!)];
-    const mode = c.stake > 0 ? "staked" : "casual";
+    const mode = c.async ? "async" : c.stake > 0 ? "staked" : "casual";
     const m = this.mm.create(mode, seats, c.stake);
     this.db.prepare("UPDATE challenges SET status = 'started', match_id = ? WHERE code = ?").run(m.id, c.code);
     this.db.prepare("UPDATE payments SET match_id = ? WHERE challenge_code = ? AND kind = 'stake'").run(m.id, c.code);
     this.creatorPresence.delete(c.code);
     const updated = this.get(c.code)!;
     this.pushChallenge(updated);
-    this.onMatchStart(m);
+    this.onMatchStart(m, c);
     return updated;
   }
 
