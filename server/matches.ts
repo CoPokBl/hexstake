@@ -10,12 +10,27 @@ import { log } from "./log";
 
 export type Mode = "bot" | "ranked" | "casual" | "staked" | "daily" | "async";
 
-/** The daily challenge map: same seed for everyone on a given UTC day. */
+function fnv(text: string) {
+  let h = 2166136261;
+  for (const ch of text) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  return h >>> 0;
+}
+
+/** The old daily challenge map (kept for reference; the challenge is weekly since 2026-12-07). */
 export function dailySeed(date = new Date()): { day: string; seed: number } {
   const day = date.toISOString().slice(0, 10);
-  let h = 2166136261;
-  for (const ch of `hexstake-daily-${day}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
-  return { day, seed: h >>> 0 };
+  return { day, seed: fnv(`hexstake-daily-${day}`) };
+}
+
+/**
+ * The weekly challenge map: the same seed for everyone from Monday 00:00 UTC to the next Monday.
+ * Matches keep the "daily" mode name so older records and replays stay as they were.
+ */
+export function weeklyChallenge(date = new Date()): { week: string; seed: number; start: number; end: number } {
+  const midnight = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+  const start = midnight - ((date.getUTCDay() + 6) % 7) * 86400_000;
+  const week = new Date(start).toISOString().slice(0, 10);
+  return { week, seed: fnv(`hexstake-weekly-${week}`), start, end: start + 7 * 86400_000 };
 }
 
 export interface Seat {

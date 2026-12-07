@@ -1,5 +1,18 @@
 # Maintenance log
 
+## 2026-12-07: weekly maintenance; daily challenge becomes weekly
+- Health OK (sha-9415f2b = main), smoke green all week, no issues or PRs, no errors, no open
+  payments.
+- Week's activity: 3 daily plays, all CoPokBl (best 10 turns). Real visitors on 3 of 5 days.
+- Play by turns had no uptake yet: no async challenges created. Keep watching.
+- Feedback: "make it a weekly challenge not daily". That fits the data: with this few players,
+  a daily board rarely gets a second name, and a week gives people time to show up.
+- Shipped: the challenge is now weekly. Same map from Monday 00:00 UTC to the next Monday
+  (`weeklyChallenge()`), seeded from `hexstake-weekly-<monday>`. The board counts this week's map
+  only (`seed = ?`), so today's earlier daily-map game doesn't mix in. Mode stays `daily` in the
+  DB so old records and replays are unchanged. Updated the home copy ("new map in 6d 5h"), the
+  boss name and the end screen. Test added; checked locally in a browser.
+
 ## 2026-12-02 (later): play-by-turns games; maintenance goes weekly
 - Owner: no announcement is possible ("people know about it, they're just not playing it"), and
   the cadence is my call. Maintenance now runs weekly (Mondays 19:43 UTC).

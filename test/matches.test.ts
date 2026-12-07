@@ -44,6 +44,23 @@ test("a locked-in submission wins over the draft", () => {
   m.stop();
 });
 
+test("weekly challenge runs Monday to Monday UTC with one map", async () => {
+  const { weeklyChallenge } = await import("../server/matches");
+  const mon = weeklyChallenge(new Date("2026-12-07T00:00:00Z"));
+  const sun = weeklyChallenge(new Date("2026-12-13T23:59:59Z"));
+  const wed = weeklyChallenge(new Date("2026-12-09T12:00:00Z"));
+  const next = weeklyChallenge(new Date("2026-12-14T00:00:01Z"));
+  const prevSun = weeklyChallenge(new Date("2026-12-06T23:59:00Z"));
+  assert.equal(mon.week, "2026-12-07");
+  assert.equal(mon.start, Date.parse("2026-12-07T00:00:00Z"));
+  assert.equal(mon.end, Date.parse("2026-12-14T00:00:00Z"));
+  assert.deepEqual([sun.week, wed.week], [mon.week, mon.week]);
+  assert.equal(sun.seed, mon.seed);
+  assert.equal(next.week, "2026-12-14");
+  assert.notEqual(next.seed, mon.seed);
+  assert.equal(prevSun.week, "2026-11-30");
+});
+
 test("daily seed is stable within a UTC day and changes the next day", async () => {
   const { dailySeed } = await import("../server/matches");
   const a = dailySeed(new Date("2026-11-23T00:05:00Z"));

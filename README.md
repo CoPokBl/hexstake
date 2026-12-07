@@ -8,6 +8,8 @@ Claim wells for income, cut off your opponent's supply lines and storm their hom
 about three minutes.
 
 - **Practice** against three bot levels, no account needed.
+- **Weekly challenge**: everyone gets the same map from Monday to Monday (UTC) against the Hard
+  bot. Your fewest-turn win goes on the board.
 - **Ranked** matchmaking with an Elo ladder (sign in with [Serble](https://serble.net)).
 - **Challenges**: send a link to a friend or open a public lobby, and optionally
   **stake Serble coins**. The winner takes the pot minus a 5% house cut.

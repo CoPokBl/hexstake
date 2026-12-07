@@ -302,11 +302,11 @@ function renderHome() {
     h("section", { class: "your-games", id: "your-games", hidden: true }),
     h("section", { class: "daily", id: "daily" },
       h("div", { class: "daily-text" },
-        h("h2", {}, "Daily challenge"),
-        h("p", {}, "Everyone gets the same map today, against the Hard bot. Win in as few turns as you can to top the board."),
-        h("button", { class: "btn primary", onclick: () => playDaily() }, "Play today's map"),
+        h("h2", {}, "Weekly challenge"),
+        h("p", {}, "Everyone gets the same map all week, against the Hard bot. Win in as few turns as you can to top the board. Play as often as you like: your best win counts."),
+        h("button", { class: "btn primary", onclick: () => playDaily() }, "Play this week's map"),
       ),
-      h("div", { class: "daily-board", id: "daily-board" }, h("p", { class: "muted small" }, "Loading today's board…")),
+      h("div", { class: "daily-board", id: "daily-board" }, h("p", { class: "muted small" }, "Loading this week's board…")),
     ),
     h("section", { class: "cards" },
       card("Practice", "Play against the bot. Pick your poison.",
@@ -382,8 +382,9 @@ function renderHome() {
     if (!el || !d) return;
     clear(el);
     const hours = Math.max(0, Math.ceil((d.resetsAt - Date.now()) / 3600_000));
-    el.append(h("div", { class: "muted small" }, `${d.day} · ${d.players} player${d.players === 1 ? "" : "s"} · new map in ${hours}h`));
-    if (!d.leaderboard.length) el.append(h("p", { class: "muted" }, "Nobody has beaten today's map yet. Be the first!"));
+    const resets = hours >= 48 ? `${Math.floor(hours / 24)}d ${hours % 24}h` : `${hours}h`;
+    el.append(h("div", { class: "muted small" }, `Week of ${d.week ?? d.day} · ${d.players} player${d.players === 1 ? "" : "s"} · new map in ${resets}`));
+    if (!d.leaderboard.length) el.append(h("p", { class: "muted" }, "Nobody has beaten this week's map yet. Be the first!"));
     for (const r of d.leaderboard.slice(0, 5)) {
       el.append(h("div", { class: `daily-row ${r.you ? "me" : ""}` }, h("b", {}, `#${r.rank}`), ` ${r.name}`, h("span", { class: "muted" }, ` · won in ${r.turns} turns`)));
     }
@@ -997,7 +998,7 @@ function endPanel() {
     m.stake && m.you !== null ? h("p", {}, draw ? `Stakes refunded (${m.stake} coins).` : youWon ? `${m.stake * 2 - Math.floor((m.stake * 2 * me.rakePercent) / 100)} coins are on their way to your Serble balance.` : `You lost your ${m.stake}-coin stake.`) : null,
     h("div", { class: "row" },
       m.tutorial ? h("button", { class: "btn primary", onclick: () => playBot("easy") }, "Play the Easy bot") : null,
-      m.mode === "daily" ? h("button", { class: "btn primary", onclick: () => playDaily() }, "Try today's map again") : null,
+      m.mode === "daily" ? h("button", { class: "btn primary", onclick: () => playDaily() }, "Try this week's map again") : null,
       m.mode === "bot" && !m.tutorial ? h("button", { class: "btn primary", onclick: () => playBot(m.seats.find((x) => x.bot)?.bot ?? "normal") }, "Rematch") : null,
       m.mode === "ranked" ? h("button", { class: "btn primary", onclick: () => { navigate("/"); toggleQueue(); } }, "Play again") : null,
       m.async && m.you !== null ? h("button", {
@@ -1011,9 +1012,9 @@ function endPanel() {
       h("a", { class: "btn", href: `/m/${m.id}?replay=1`, onclick: (e: Event) => { e.preventDefault(); match = null; navigate(`/m/${m.id}`); } }, "Replay"),
       h("a", { class: "btn", href: "/" }, "Home"),
     ),
-    m.mode === "daily" && m.you !== null ? h("p", {}, youWon ? `You beat today's map in ${m.lastResult?.turn ?? s.turn} turns. Fewer is better, so check the board on the home page.` : "The daily boss won this time. Same map until midnight UTC, so try a different plan!") : null,
+    m.mode === "daily" && m.you !== null ? h("p", {}, youWon ? `You beat this week's map in ${m.lastResult?.turn ?? s.turn} turns. Fewer is better, so check the board on the home page.` : "The weekly boss won this time. Same map until Monday 00:00 UTC, so try a different plan!") : null,
     m.mode === "daily" && youWon && me.user?.guest && me.signIn
-      ? h("p", { class: "small" }, h("a", { href: "/auth/login?return=/", "data-external": "" }, "Sign in with Serble"), " to put your name on today's board instead of a guest name. Your win comes with you.")
+      ? h("p", { class: "small" }, h("a", { href: "/auth/login?return=/", "data-external": "" }, "Sign in with Serble"), " to put your name on this week's board instead of a guest name. Your win comes with you.")
       : null,
     me.user?.guest && m.mode === "bot" && youWon ? h("p", { class: "muted small" }, "Nice! ", h("a", { href: "/auth/login?return=/", "data-external": "" }, "Sign in with Serble"), " to play ranked and stake coins.") : null,
   );
@@ -1106,7 +1107,7 @@ function renderReplay(main: HTMLElement, rec: any) {
 
 async function renderLeaderboard() {
   const table = h("table", { class: "table" }, h("tr", {}, h("th", {}, "#"), h("th", {}, "Player"), h("th", {}, "Rating"), h("th", {}, "W-L-D")));
-  shell(h("section", {}, h("h2", {}, "Leaderboard"), h("p", { class: "muted small" }, "Ratings and W-L-D count ranked, challenge and coin matches against other players. Bot games and the daily challenge don't count."), table));
+  shell(h("section", {}, h("h2", {}, "Leaderboard"), h("p", { class: "muted small" }, "Ratings and W-L-D count ranked, challenge and coin matches against other players. Bot games and the weekly challenge don't count."), table));
   const rows = (await api("/api/leaderboard")) ?? [];
   if (!rows.length) table.after(h("p", { class: "muted" }, "Nobody is ranked yet. Play a ranked or challenge match to get on the board."));
   rows.forEach((u: any, i: number) => {

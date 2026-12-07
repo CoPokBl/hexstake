@@ -12,7 +12,7 @@ import { randomId } from "./crypto";
 import { openDb, now } from "./db";
 import { Challenge, Economy } from "./economy";
 import { log } from "./log";
-import { Client, dailySeed, LiveMatch, MatchManager, Seat } from "./matches";
+import { Client, LiveMatch, MatchManager, Seat, weeklyChallenge } from "./matches";
 import { economyReady, saveSecrets, secrets, signInReady } from "./secrets";
 import * as serble from "./serble";
 
@@ -309,20 +309,20 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, session:
     });
   }
   if (path === "/api/daily") {
-    const { day } = dailySeed();
-    const start = Date.parse(`${day}T00:00:00Z`);
-    // Best (fewest-turn) win per player today; synthetic test players excluded.
+    const { week, seed, start, end } = weeklyChallenge();
+    // Best (fewest-turn) win per player on this week's map; synthetic test players excluded.
     const board = db
       .prepare(`SELECT p0 player, p0_name name, MIN(turns) turns, COUNT(*) wins FROM matches
-                WHERE mode = 'daily' AND status = 'finished' AND winner = 0 AND created_at >= ?
+                WHERE mode = 'daily' AND status = 'finished' AND winner = 0 AND seed = ? AND created_at >= ?
                   AND p0 NOT LIKE 'guest:synth-%'
                 GROUP BY p0 ORDER BY turns ASC, MIN(ended_at) ASC LIMIT 20`)
-      .all(start) as { player: string; name: string; turns: number; wins: number }[];
-    const plays = (db.prepare("SELECT COUNT(*) n, COUNT(DISTINCT p0) players FROM matches WHERE mode = 'daily' AND created_at >= ? AND p0 NOT LIKE 'guest:synth-%'").get(start) as { n: number; players: number });
+      .all(seed, start) as { player: string; name: string; turns: number; wins: number }[];
+    const plays = (db.prepare("SELECT COUNT(*) n, COUNT(DISTINCT p0) players FROM matches WHERE mode = 'daily' AND seed = ? AND created_at >= ? AND p0 NOT LIKE 'guest:synth-%'").get(seed, start) as { n: number; players: number });
     const me = session?.userId;
     return send(res, 200, {
-      day,
-      resetsAt: start + 86400_000,
+      week,
+      day: week,
+      resetsAt: end,
       plays: plays.n,
       players: plays.players,
       leaderboard: board.map((r, i) => ({ rank: i + 1, name: r.name, turns: r.turns, you: r.player === me, guest: r.player.startsWith("guest:") })),
@@ -548,10 +548,10 @@ function onSocket(ws: WebSocket, session: Session) {
       case "daily": {
         if (mm.activeFor(client.userId)) return err("finish your current match first");
         dequeue(client.userId);
-        const { day, seed } = dailySeed();
+        const { week, seed } = weeklyChallenge();
         // Same map for everyone; the player always takes seat 0 so attempts are comparable.
-        const m = mm.create("daily", [seatFor(client.userId, client.name), { id: "bot:hard", name: "Daily boss (hard)", elo: 1200, bot: "hard" }], 0, { seed, swap: false });
-        track("daily_start", client.userId, { day });
+        const m = mm.create("daily", [seatFor(client.userId, client.name), { id: "bot:hard", name: "Weekly boss (hard)", elo: 1200, bot: "hard" }], 0, { seed, swap: false });
+        track("daily_start", client.userId, { week });
         return attachPlayers(m);
       }
       case "bot": {
