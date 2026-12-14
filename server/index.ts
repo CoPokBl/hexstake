@@ -310,13 +310,17 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, session:
   }
   if (path === "/api/daily") {
     const { week, seed, start, end } = weeklyChallenge();
-    // Best (fewest-turn) win per player on this week's map; synthetic test players excluded.
+    // Best-scoring win per player on this week's map (ties: fewer turns, then earlier); synthetic players excluded.
     const board = db
-      .prepare(`SELECT p0 player, p0_name name, MIN(turns) turns, COUNT(*) wins FROM matches
-                WHERE mode = 'daily' AND status = 'finished' AND winner = 0 AND seed = ? AND created_at >= ?
-                  AND p0 NOT LIKE 'guest:synth-%'
-                GROUP BY p0 ORDER BY turns ASC, MIN(ended_at) ASC LIMIT 20`)
-      .all(seed, start) as { player: string; name: string; turns: number; wins: number }[];
+      .prepare(`SELECT player, name, score, turns, wins FROM (
+                  SELECT p0 player, p0_name name, score, turns, ended_at,
+                         COUNT(*) OVER (PARTITION BY p0) wins,
+                         ROW_NUMBER() OVER (PARTITION BY p0 ORDER BY score DESC, turns ASC, ended_at ASC) rn
+                  FROM matches
+                  WHERE mode = 'daily' AND status = 'finished' AND winner = 0 AND score IS NOT NULL AND seed = ? AND created_at >= ?
+                    AND p0 NOT LIKE 'guest:synth-%')
+                WHERE rn = 1 ORDER BY score DESC, turns ASC, ended_at ASC LIMIT 20`)
+      .all(seed, start) as { player: string; name: string; score: number; turns: number; wins: number }[];
     const plays = (db.prepare("SELECT COUNT(*) n, COUNT(DISTINCT p0) players FROM matches WHERE mode = 'daily' AND seed = ? AND created_at >= ? AND p0 NOT LIKE 'guest:synth-%'").get(seed, start) as { n: number; players: number });
     const me = session?.userId;
     return send(res, 200, {
@@ -325,7 +329,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, session:
       resetsAt: end,
       plays: plays.n,
       players: plays.players,
-      leaderboard: board.map((r, i) => ({ rank: i + 1, name: r.name, turns: r.turns, you: r.player === me, guest: r.player.startsWith("guest:") })),
+      leaderboard: board.map((r, i) => ({ rank: i + 1, name: r.name, score: r.score, turns: r.turns, you: r.player === me, guest: r.player.startsWith("guest:") })),
     });
   }
   if (path === "/api/leaderboard") {
@@ -469,6 +473,8 @@ const anon = (id: string) => (id.startsWith("guest:") ? "guest" : id);
 const server = createServer((req, res) => {
   handle(req, res).catch((e) => {
     if (e instanceof HttpError) return send(res, e.status, { error: e.message });
+    // The browser went away mid-request (tab closed, page navigated): nothing to fix.
+    if (String(e) === "Error: aborted") return void res.destroy();
     log.error("request failed", { url: req.url, err: String(e), stack: (e as Error).stack });
     track("error", null, { where: "http", url: req.url, err: String(e).slice(0, 300) });
     if (!res.headersSent) send(res, 500, { error: "internal error" });
@@ -713,6 +719,7 @@ function onSocket(ws: WebSocket, session: Session) {
 
 // ------------------------------------------------------------------ lifecycle
 
+mm.backfillScores();
 mm.resumeAll();
 economy.start();
 const timers = [

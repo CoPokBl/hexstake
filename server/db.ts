@@ -119,6 +119,10 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE challenges ADD COLUMN async INTEGER NOT NULL DEFAULT 0;
   `,
+  // v4: weekly challenge score (hexes held at the win + 3 per turn under the limit).
+  `
+  ALTER TABLE matches ADD COLUMN score INTEGER;
+  `,
 ];
 
 export function openDb(path = join(config.dataDir, "hexstake.db")): DB {

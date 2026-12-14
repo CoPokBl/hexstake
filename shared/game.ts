@@ -300,6 +300,17 @@ export function score(s: GameState, p: Player): { hexes: number; strength: numbe
   return { hexes, strength };
 }
 
+/** Points per turn saved in the weekly challenge score. */
+export const SPEED_POINTS = 3;
+
+/**
+ * Weekly challenge score for a win: hexes held at the end plus 3 for every turn under the limit.
+ * Rushing the home is fast but leaves little territory; expanding first scores hexes but costs turns.
+ */
+export function weeklyScore(s: GameState, p: Player, turns: number): number {
+  return score(s, p).hexes + SPEED_POINTS * Math.max(0, s.config.maxTurns - turns);
+}
+
 export function orderTotal(o: Orders): number {
   let t = 0;
   for (const k in o) t += o[k];

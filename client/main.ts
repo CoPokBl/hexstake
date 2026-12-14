@@ -1,6 +1,6 @@
 import { BoardRenderer } from "./board";
 import {
-  DEFAULT_CONFIG, GameState, incomeFor, newGame, Orders, orderTotal, Player, resolveTurn, score, targetable, TurnResult,
+  DEFAULT_CONFIG, GameState, incomeFor, newGame, Orders, orderTotal, Player, resolveTurn, score, SPEED_POINTS, targetable, TurnResult,
 } from "../shared/game";
 import { h, clear, toast, timeAgo, fmtCoins, api, post, icon } from "./ui";
 import { markTutorialDone, Tutorial, TutorialCtx, tutorialDone } from "./tutorial";
@@ -303,7 +303,7 @@ function renderHome() {
     h("section", { class: "daily", id: "daily" },
       h("div", { class: "daily-text" },
         h("h2", {}, "Weekly challenge"),
-        h("p", {}, "Everyone gets the same map all week, against the Hard bot. Win in as few turns as you can to top the board. Play as often as you like: your best win counts."),
+        h("p", {}, "Everyone gets the same map all week, against the Hard bot. Score = hexes you hold when you win, plus 3 for every turn under 30. Rush the home or grab land first? Your best win counts."),
         h("button", { class: "btn primary", onclick: () => playDaily() }, "Play this week's map"),
       ),
       h("div", { class: "daily-board", id: "daily-board" }, h("p", { class: "muted small" }, "Loading this week's board…")),
@@ -386,7 +386,7 @@ function renderHome() {
     el.append(h("div", { class: "muted small" }, `Week of ${d.week ?? d.day} · ${d.players} player${d.players === 1 ? "" : "s"} · new map in ${resets}`));
     if (!d.leaderboard.length) el.append(h("p", { class: "muted" }, "Nobody has beaten this week's map yet. Be the first!"));
     for (const r of d.leaderboard.slice(0, 5)) {
-      el.append(h("div", { class: `daily-row ${r.you ? "me" : ""}` }, h("b", {}, `#${r.rank}`), ` ${r.name}`, h("span", { class: "muted" }, ` · won in ${r.turns} turns`)));
+      el.append(h("div", { class: `daily-row ${r.you ? "me" : ""}` }, h("b", {}, `#${r.rank}`), ` ${r.name} · `, h("b", {}, `${r.score} pts`), h("span", { class: "muted" }, ` (won in ${r.turns} turns)`)));
     }
   });
   api("/api/stats").then((s) => {
@@ -1012,12 +1012,18 @@ function endPanel() {
       h("a", { class: "btn", href: `/m/${m.id}?replay=1`, onclick: (e: Event) => { e.preventDefault(); match = null; navigate(`/m/${m.id}`); } }, "Replay"),
       h("a", { class: "btn", href: "/" }, "Home"),
     ),
-    m.mode === "daily" && m.you !== null ? h("p", {}, youWon ? `You beat this week's map in ${m.lastResult?.turn ?? s.turn} turns. Fewer is better, so check the board on the home page.` : "The weekly boss won this time. Same map until Monday 00:00 UTC, so try a different plan!") : null,
+    m.mode === "daily" && m.you !== null ? h("p", {}, youWon ? weeklyScoreLine(s, m.you, m.lastResult?.turn ?? s.turn) : "The weekly boss won this time. Same map until Monday 00:00 UTC, so try a different plan!") : null,
     m.mode === "daily" && youWon && me.user?.guest && me.signIn
       ? h("p", { class: "small" }, h("a", { href: "/auth/login?return=/", "data-external": "" }, "Sign in with Serble"), " to put your name on this week's board instead of a guest name. Your win comes with you.")
       : null,
     me.user?.guest && m.mode === "bot" && youWon ? h("p", { class: "muted small" }, "Nice! ", h("a", { href: "/auth/login?return=/", "data-external": "" }, "Sign in with Serble"), " to play ranked and stake coins.") : null,
   );
+}
+
+function weeklyScoreLine(s: GameState, p: Player, turns: number) {
+  const hexes = score(s, p).hexes;
+  const speed = SPEED_POINTS * Math.max(0, s.config.maxTurns - turns);
+  return `Score: ${hexes + speed} (${hexes} hexes + ${speed} for winning in ${turns} turns). Check the board on the home page, and try a different plan to beat it!`;
 }
 
 function onMatchEnd() {

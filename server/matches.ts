@@ -1,6 +1,6 @@
 import { botOrders, BotLevel } from "../shared/bot";
 import {
-  forfeit, GameState, newGame, Orders, Player, resolveTurn, TurnResult, validateOrders, normalizeOrders,
+  forfeit, GameState, newGame, Orders, Player, resolveTurn, TurnResult, validateOrders, normalizeOrders, weeklyScore,
 } from "../shared/game";
 import { track } from "./analytics";
 import { config } from "./config";
@@ -354,10 +354,12 @@ export class MatchManager {
         const col = s.winner === null ? "draws" : s.winner === p ? "wins" : "losses";
         this.db.prepare(`UPDATE users SET games = games + 1, ${col} = ${col} + 1 WHERE id = ?`).run(seat.id);
       });
+      // Weekly challenge wins are ranked by score, not just speed (the fastest possible win is easy to hit).
+      const challengeScore = m.mode === "daily" && s.winner === 0 ? weeklyScore(s, 0, m.history.length) : null;
       this.db
         .prepare(`UPDATE matches SET status = 'finished', winner = ?, end_reason = ?, turns = ?, elo_change = ?,
-                  history = ?, snapshot = NULL, ended_at = ? WHERE id = ?`)
-        .run(s.winner, s.endReason, m.history.length, m.eloChange, JSON.stringify(m.history), now(), m.id);
+                  history = ?, snapshot = NULL, ended_at = ?, score = ? WHERE id = ?`)
+        .run(s.winner, s.endReason, m.history.length, m.eloChange, JSON.stringify(m.history), now(), challengeScore, m.id);
     });
     track("match_end", m.seats.find((x) => !x.bot)?.id ?? null, {
       mode: m.mode, id: m.id, turns: m.history.length, reason: s.endReason, winner: s.winner,
@@ -369,6 +371,20 @@ export class MatchManager {
     this.live.delete(m.id);
     this.recentlyEnded.set(m.id, m);
     setTimeout(() => this.recentlyEnded.delete(m.id), 10 * 60_000).unref();
+  }
+
+  /** Score weekly-challenge wins finished before scores existed, by replaying them. */
+  backfillScores() {
+    const rows = this.db
+      .prepare("SELECT id, seed, history FROM matches WHERE mode = 'daily' AND status = 'finished' AND winner = 0 AND score IS NULL AND history IS NOT NULL")
+      .all() as { id: string; seed: number; history: string }[];
+    for (const r of rows) {
+      let st = newGame(r.seed);
+      const hist = JSON.parse(r.history) as [Orders, Orders][];
+      for (const [a, b] of hist) st = resolveTurn(st, a, b).state;
+      if (st.winner !== 0) continue; // e.g. a resignation that the orders alone don't reproduce
+      this.db.prepare("UPDATE matches SET score = ? WHERE id = ?").run(weeklyScore(st, 0, hist.length), r.id);
+    }
   }
 
   /** Resume matches that were running when the process last stopped. */

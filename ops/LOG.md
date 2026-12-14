@@ -1,5 +1,23 @@
 # Maintenance log
 
+## 2026-12-14: weekly challenge scored by hexes + speed
+- Health OK (sha-5e94963 = main), smoke green all week, no issues or PRs, no open payments.
+- One server "error": `/api/event` aborted (a browser left mid-request). Those are no longer
+  logged as errors.
+- Activity: 2 weekly-challenge plays (CoPokBl: 8 and 9 turns). Real visitors on 4 of 7 days.
+  Still no play-by-turns challenges.
+- Feedback: "the leaderboard is kinda boring when I literally beat the bot in 8 turns, thats the
+  amount of squares to the enemy ... no one will be able to topple me". Right: fewest turns has a
+  hard floor.
+- Shipped: the board now ranks by score = hexes held at the win + 3 per turn under 30 (best win
+  per player; ties go to fewer turns, then earlier).
+  - Calibrated on all 15 real wins, replayed. At 5 per turn the 8-turn rushes still top the board
+    (122 vs 117). At 3, rush and expand tie: 8t/12h = 78, while 9t/16h and 11t/22h = 79.
+  - Score is stored on finish (migration v4 `matches.score`), and old wins are backfilled at
+    startup by replay.
+  - The end screen shows the breakdown. Tests added; leaderboard SQL and backfill checked on a
+    local server with real replays.
+
 ## 2026-12-07: weekly maintenance; daily challenge becomes weekly
 - Health OK (sha-9415f2b = main), smoke green all week, no issues or PRs, no errors, no open
   payments.

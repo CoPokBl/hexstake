@@ -117,3 +117,37 @@ test("play-by-turns: orders and deadline survive a restart, two missed days forf
   assert.equal(r.state.endReason, "abandon");
   for (const x of mm2.live.values()) x.stop();
 });
+
+test("weekly challenge score: hexes at the win plus 3 per turn saved; stored on finish and backfilled", async () => {
+  const { weeklyScore, score: hexScore, newGame: fresh, resolveTurn: step } = await import("../shared/game");
+  const { botOrders } = await import("../shared/bot");
+  // Play the hard bot against the easy bot on a fixed map until the hard side wins.
+  let st = fresh(4242);
+  const hist: [any, any][] = [];
+  while (!st.over) {
+    const a = botOrders(st, 0, "hard", 7);
+    const b = botOrders(st, 1, "easy", 9);
+    hist.push([a, b]);
+    st = step(st, a, b).state;
+  }
+  assert.equal(st.winner, 0, "fixture: the hard bot should win this map");
+  const expected = hexScore(st, 0).hexes + 3 * (st.config.maxTurns - hist.length);
+  assert.equal(weeklyScore(st, 0, hist.length), expected);
+  assert.equal(weeklyScore(st, 0, 99), hexScore(st, 0).hexes, "no negative speed bonus");
+
+  // A finished weekly-challenge match stores its score; an old one without a score gets backfilled.
+  const db = openDb(":memory:");
+  db.prepare(`INSERT INTO matches (id, mode, p0, p1, p0_name, p1_name, seed, status, winner, end_reason, turns, history, created_at, ended_at)
+              VALUES ('old', 'daily', 'u', 'bot:hard', 'U', 'Boss', 4242, 'finished', 0, 'home', ?, ?, 0, 0)`)
+    .run(hist.length, JSON.stringify(hist));
+  const mm = new MatchManager(db);
+  mm.backfillScores();
+  assert.equal((db.prepare("SELECT score FROM matches WHERE id = 'old'").get() as any).score, expected);
+
+  const m = mm.create("daily", [{ id: "u", name: "U", elo: 1000 }, { id: "bot:hard", name: "Boss", elo: 1200, bot: "hard" }], 0, { seed: 4242, swap: false });
+  m.stop();
+  m.state = st;
+  m.history = hist;
+  mm.recordFinish(m);
+  assert.equal((db.prepare("SELECT score FROM matches WHERE id = ?").get(m.id) as any).score, expected);
+});
